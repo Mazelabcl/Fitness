@@ -2,11 +2,13 @@
 
 // ========== NUTRITION ==========
 App.render_nutrition = function () {
-    const n = DB.getDailyNutritionSummary(), st = DB.getSettings(), meals = DB.getMealsForDate(), treats = DB.getTreatsForDate();
+    const date = App._getViewDate();
+    const n = DB.getDailyNutritionSummary(date), st = DB.getSettings(), meals = DB.getMealsForDate(date), treats = DB.getTreatsForDate(date);
     const tw = DB.getTreatsWeekTrend();
     const calP = Math.min(100, Math.round((n.calories / st.dailyCalorieGoal) * 100));
     const proP = Math.min(100, Math.round((n.protein / st.dailyProteinGoal) * 100));
     return `<div class="section-header"><h2 class="section-title">📸 Nutrición</h2></div>
+        ${App._dateNavBar('nutrition')}
         <div class="grid-2">
             <div class="card"><div class="card-title" style="font-size:0.7rem;margin-bottom:4px">Calorías</div><div style="font-size:1.3rem;font-weight:700;color:var(--accent-orange)">${n.calories} <span style="font-size:0.7rem;color:var(--text-muted)">/ ${st.dailyCalorieGoal}</span></div><div class="progress-bar"><div class="progress-fill orange" style="width:${calP}%"></div></div></div>
             <div class="card"><div class="card-title" style="font-size:0.7rem;margin-bottom:4px">Proteína</div><div style="font-size:1.3rem;font-weight:700;color:var(--accent-blue)">${n.protein}g <span style="font-size:0.7rem;color:var(--text-muted)">/ ${st.dailyProteinGoal}g</span></div><div class="progress-bar"><div class="progress-fill blue" style="width:${proP}%"></div></div></div>
@@ -60,7 +62,8 @@ App._showAIResult = function (el, a) {
 
 App.saveMealFromAI = function () {
     const a = App._lastAnalysis; if (!a) return;
-    DB.addMeal({ name: a.name, calories: a.totalCalories || 0, protein: a.totalProtein || 0, carbs: a.totalCarbs || 0, fat: a.totalFat || 0, sugar: a.totalSugar || 0, items: a.items || null });
+    const date = App._getViewDate();
+    DB.addMeal({ name: a.name, calories: a.totalCalories || 0, protein: a.totalProtein || 0, carbs: a.totalCarbs || 0, fat: a.totalFat || 0, sugar: a.totalSugar || 0, items: a.items || null }, date);
     App.showToast('✅ Registrado!', 'success'); DB.updateStreak(); App.renderScreen('nutrition');
 };
 
@@ -75,7 +78,7 @@ App.editMealFromAI = function () {
 };
 
 App.saveEditedMeal = function () {
-    DB.addMeal({ name: document.getElementById('meal-name')?.value || 'Comida', calories: parseInt(document.getElementById('meal-cal')?.value) || 0, protein: parseInt(document.getElementById('meal-prot')?.value) || 0, carbs: parseInt(document.getElementById('meal-carb')?.value) || 0, fat: parseInt(document.getElementById('meal-fat')?.value) || 0, sugar: parseInt(document.getElementById('meal-sugar')?.value) || 0 });
+    DB.addMeal({ name: document.getElementById('meal-name')?.value || 'Comida', calories: parseInt(document.getElementById('meal-cal')?.value) || 0, protein: parseInt(document.getElementById('meal-prot')?.value) || 0, carbs: parseInt(document.getElementById('meal-carb')?.value) || 0, fat: parseInt(document.getElementById('meal-fat')?.value) || 0, sugar: parseInt(document.getElementById('meal-sugar')?.value) || 0 }, App._getViewDate());
     App.closeModal(); App.showToast('✅ Registrado!', 'success'); DB.updateStreak(); App.renderScreen('nutrition');
 };
 
@@ -101,12 +104,12 @@ App.quickTreatAI = async function () {
 };
 
 App.saveTreat = function () {
-    DB.addTreat({ name: document.getElementById('treat-name')?.value || 'Treat', calories: parseInt(document.getElementById('treat-cal')?.value) || 0, sugar: parseInt(document.getElementById('treat-sugar')?.value) || 0 });
+    DB.addTreat({ name: document.getElementById('treat-name')?.value || 'Treat', calories: parseInt(document.getElementById('treat-cal')?.value) || 0, sugar: parseInt(document.getElementById('treat-sugar')?.value) || 0 }, App._getViewDate());
     App.closeModal(); App.showToast('🍬 Registrado', 'info'); App.renderScreen('nutrition');
 };
 
-App.removeMeal = function (id) { DB.removeMeal(id); App.renderScreen('nutrition'); };
-App.removeTreat = function (id) { DB.removeTreat(id); App.renderScreen('nutrition'); };
+App.removeMeal = function (id) { DB.removeMeal(id, App._getViewDate()); App.renderScreen('nutrition'); };
+App.removeTreat = function (id) { DB.removeTreat(id, App._getViewDate()); App.renderScreen('nutrition'); };
 App.clearPhotoPreview = function () { document.getElementById('photo-preview-area').innerHTML = ''; document.getElementById('ai-result-area').innerHTML = ''; };
 
 App.voiceTreat = async function () {
@@ -151,15 +154,17 @@ App.voiceExercise = async function () {
 // ========== EXERCISE ==========
 App._workoutPhotos = [];
 App.render_exercise = function () {
-    const exercises = DB.getExercisesForDate(), summary = DB.getDailyExerciseSummary();
+    const date = App._getViewDate();
+    const exercises = DB.getExercisesForDate(date), summary = DB.getDailyExerciseSummary(date);
     return `<div class="section-header"><h2 class="section-title">🏋️ Ejercicio</h2></div>
+        ${App._dateNavBar('exercise')}
         ${summary.count > 0 ? `<div class="card" style="padding:12px"><div class="treat-counter">${summary.calories > 0 ? `<div class="treat-stat"><div class="treat-stat-value" style="color:var(--accent-orange)">${summary.calories}</div><div class="treat-stat-label">kcal</div></div>` : ''}${summary.duration > 0 ? `<div class="treat-stat"><div class="treat-stat-value" style="color:var(--accent-blue)">${summary.duration}'</div><div class="treat-stat-label">min</div></div>` : ''}${summary.volume > 0 ? `<div class="treat-stat"><div class="treat-stat-value" style="color:var(--accent-green)">${(summary.volume / 1000).toFixed(1)}t</div><div class="treat-stat-label">volumen</div></div>` : ''}<div class="treat-stat"><div class="treat-stat-value" style="color:var(--accent-purple)">${summary.count}</div><div class="treat-stat-label">sesiones</div></div></div></div>` : ''}
         <div class="photo-upload" id="workout-upload-area" style="border-color:var(--accent-blue)"><input type="file" accept="image/*" capture="environment" id="workout-photo-input" multiple style="display:none"><div class="photo-upload-icon">📱</div><div class="photo-upload-text">Subir screenshots de rutina</div><div class="photo-upload-hint">Sube 1-3 fotos — la AI analiza todas juntas</div></div>
         <div id="workout-photos-strip"></div>
         <div id="workout-ai-result"></div>
         <div class="quick-input-row"><textarea class="form-input" id="exercise-text" placeholder="Ej: EMOM 12 min kettlebell 15kg" rows="1" style="resize:none;overflow:hidden" oninput="this.style.height='auto';this.style.height=this.scrollHeight+'px'"></textarea><button class="btn btn-secondary btn-sm" id="exercise-mic-btn" onclick="App.voiceExercise()" title="Dictar por voz">🎤</button><button class="btn btn-primary btn-sm" onclick="App.quickExerciseAI()">🤖</button></div>
         <button class="btn btn-secondary btn-block btn-sm" onclick="App.showManualExercise()" style="margin-bottom:16px">✏️ Agregar manual</button>
-        ${exercises.length > 0 ? `<div class="section-header"><span class="section-title" style="font-size:0.95rem">Hoy</span></div>${exercises.map(e => `<div class="card" style="padding:12px"><div style="display:flex;justify-content:space-between;align-items:start"><div style="flex:1"><div style="font-weight:600;font-size:0.9rem">${e.name}</div>${e.muscleGroups ? `<div style="margin-top:4px">${e.muscleGroups.map(g => `<span class="macro-pill" style="font-size:0.6rem">${g}</span>`).join('')}</div>` : ''}</div><button class="btn btn-sm" style="padding:2px 6px;font-size:0.65rem;color:var(--accent-red);background:none" onclick="DB.removeExercise('${e.id}');App.renderScreen('exercise')">✕</button></div>${e.exercises ? `<div style="margin-top:8px">${e.exercises.map(ex => `<div class="item-row"><span class="item-name">${ex.name}</span><span class="item-portion">${ex.sets || ''}x${ex.reps || ''} ${ex.weight ? ex.weight + 'kg' : ''}</span><span class="item-cal">${ex.volume ? ex.volume + 'kg vol' : ''}</span></div>`).join('')}</div>` : e.details ? `<div style="font-size:0.75rem;color:var(--text-secondary);margin-top:6px;white-space:pre-wrap">${e.details}</div>` : ''}<div class="macro-pills" style="margin-top:8px">${e.caloriesBurned ? `<span class="macro-pill cal">🔥 ${e.caloriesBurned} kcal</span>` : ''}${e.totalVolume ? `<span class="macro-pill">📊 ${(e.totalVolume / 1000).toFixed(1)}t vol</span>` : ''}${e.duration ? `<span class="macro-pill">⏱️ ${e.duration} min</span>` : ''}</div></div>`).join('')}` : '<div style="text-align:center;padding:40px;color:var(--text-muted)"><div style="font-size:2.5rem;margin-bottom:8px">🏋️</div><div>Sube fotos de tu rutina o descríbela</div></div>'}`;
+        ${exercises.length > 0 ? `<div class="section-header"><span class="section-title" style="font-size:0.95rem">Hoy</span></div>${exercises.map(e => `<div class="card" style="padding:12px"><div style="display:flex;justify-content:space-between;align-items:start"><div style="flex:1"><div style="font-weight:600;font-size:0.9rem">${e.name}</div>${e.muscleGroups ? `<div style="margin-top:4px">${e.muscleGroups.map(g => `<span class="macro-pill" style="font-size:0.6rem">${g}</span>`).join('')}</div>` : ''}</div><button class="btn btn-sm" style="padding:2px 6px;font-size:0.65rem;color:var(--accent-red);background:none" onclick="DB.removeExercise('${e.id}',App._getViewDate());App.renderScreen('exercise')">✕</button></div>${e.exercises ? `<div style="margin-top:8px">${e.exercises.map(ex => `<div class="item-row"><span class="item-name">${ex.name}</span><span class="item-portion">${ex.sets || ''}x${ex.reps || ''} ${ex.weight ? ex.weight + 'kg' : ''}</span><span class="item-cal">${ex.volume ? ex.volume + 'kg vol' : ''}</span></div>`).join('')}</div>` : e.details ? `<div style="font-size:0.75rem;color:var(--text-secondary);margin-top:6px;white-space:pre-wrap">${e.details}</div>` : ''}<div class="macro-pills" style="margin-top:8px">${e.caloriesBurned ? `<span class="macro-pill cal">🔥 ${e.caloriesBurned} kcal</span>` : ''}${e.totalVolume ? `<span class="macro-pill">📊 ${(e.totalVolume / 1000).toFixed(1)}t vol</span>` : ''}${e.duration ? `<span class="macro-pill">⏱️ ${e.duration} min</span>` : ''}</div></div>`).join('')}` : '<div style="text-align:center;padding:40px;color:var(--text-muted)"><div style="font-size:2.5rem;margin-bottom:8px">🏋️</div><div>Sube fotos de tu rutina o descríbela</div></div>'}`;
 };
 App.init_exercise = function () {
     App._workoutPhotos = [];
@@ -235,7 +240,7 @@ App.quickExerciseAI = async function () {
 
 App.saveWorkoutFromAI = function () {
     const a = App._lastWorkout; if (!a) return;
-    DB.addExercise({ name: a.name, exercises: a.exercises, muscleGroups: a.muscleGroups, totalVolume: a.totalVolume || 0, caloriesBurned: a.caloriesBurned || 0, duration: a.estimatedDuration || 0, totalSets: a.totalSets || 0, source: 'ai' });
+    DB.addExercise({ name: a.name, exercises: a.exercises, muscleGroups: a.muscleGroups, totalVolume: a.totalVolume || 0, caloriesBurned: a.caloriesBurned || 0, duration: a.estimatedDuration || 0, totalSets: a.totalSets || 0, source: 'ai' }, App._getViewDate());
     App.showToast('✅ Ejercicio registrado!', 'success'); App.renderScreen('exercise');
 };
 
@@ -250,7 +255,7 @@ App.showManualExercise = function () {
 App.saveManualExercise = function () {
     const name = document.getElementById('ex-name')?.value;
     if (!name) { App.showToast('Ingresa nombre', 'error'); return; }
-    DB.addExercise({ name, details: document.getElementById('ex-details')?.value || '', duration: parseInt(document.getElementById('ex-dur')?.value) || 0, caloriesBurned: parseInt(document.getElementById('ex-cal')?.value) || 0 });
+    DB.addExercise({ name, details: document.getElementById('ex-details')?.value || '', duration: parseInt(document.getElementById('ex-dur')?.value) || 0, caloriesBurned: parseInt(document.getElementById('ex-cal')?.value) || 0 }, App._getViewDate());
     App.closeModal(); App.showToast('✅ Registrado!', 'success'); App.renderScreen('exercise');
 };
 

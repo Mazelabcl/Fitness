@@ -5,6 +5,7 @@ const App = {
     currentScreen: 'dashboard',
     fastingInterval: null,
     _celebrationShown: {},
+    _viewDate: null,
 
     init() {
         this.checkFirstRun();
@@ -40,6 +41,7 @@ const App = {
     },
 
     renderScreen(screen) {
+        if (!['nutrition', 'exercise', 'supplements'].includes(screen)) this._viewDate = null;
         this.currentScreen = screen;
         document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.screen === screen));
         const main = document.getElementById('main-content');
@@ -94,16 +96,18 @@ const App = {
 
     // ========== SUPPLEMENTS ==========
     render_supplements() {
-        const taken = DB.getSupplementsForDate(), f = DB.getFasting();
+        const date = this._getViewDate();
+        const taken = DB.getSupplementsForDate(date), f = DB.getFasting();
         const blocks = { morning: [], meal: [], night: [] };
         DB.SUPPLEMENT_DEFS.forEach(s => blocks[s.block].push(s));
         const rb = (title, icon, items, blockName) => {
-            const bc = DB.getBlockCompletion(blockName);
+            const bc = DB.getBlockCompletion(blockName, date);
             return `<div class="supp-block"><div class="supp-block-header"><span class="supp-block-icon">${icon}</span> ${title} ${bc.complete ? '<span style="margin-left:auto;color:var(--accent-green)">✅</span>' : `<span style="margin-left:auto;color:var(--text-muted);font-size:0.7rem">${bc.done}/${bc.total}</span>`}</div>
             <ul class="checklist supp-block-body">${items.map(s => `<li class="checklist-item ${taken[s.id] ? 'checked' : ''}" data-supp="${s.id}" data-block="${blockName}"><div class="check-box"></div><span style="font-size:1.1rem">${s.icon}</span><span class="checklist-text">${s.name}</span>${taken[s.id] ? `<span class="checklist-time">${new Date(taken[s.id]).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}</span>` : ''}</li>`).join('')}</ul></div>`;
         };
         const mealTitle = f.active ? '🍽️ Con primera comida (en ayuno)' : '🍳 Con desayuno / primera comida';
         return `<div class="section-header"><h2 class="section-title">💊 Suplementos</h2></div>
+            ${this._dateNavBar('supplements')}
             ${f.active ? '<div class="toggle-container"><span class="toggle-label">⏱️ Modo ayuno activo — suplementos de comida se toman con primera comida</span></div>' : ''}
             ${rb('🌅 Al despertar (ayunas)', '🌅', blocks.morning, 'morning')}
             ${rb(mealTitle, '🍳', blocks.meal, 'meal')}
@@ -114,12 +118,13 @@ const App = {
         document.querySelectorAll('.checklist-item[data-supp]').forEach(item => {
             item.addEventListener('click', () => {
                 const id = item.dataset.supp, block = item.dataset.block;
+                const date = App._getViewDate();
                 const wasChecked = item.classList.contains('checked');
-                DB.toggleSupplement(id);
+                DB.toggleSupplement(id, date);
                 if (!wasChecked) {
-                    const bc = DB.getBlockCompletion(block);
-                    if (bc.complete && !this._celebrationShown[block + '_' + DB._today()]) {
-                        this._celebrationShown[block + '_' + DB._today()] = true;
+                    const bc = DB.getBlockCompletion(block, date);
+                    if (bc.complete && !this._celebrationShown[block + '_' + date]) {
+                        this._celebrationShown[block + '_' + date] = true;
                         this.showCelebration(block);
                     } else {
                         const supp = DB.SUPPLEMENT_DEFS.find(s => s.id === id);
@@ -286,6 +291,32 @@ const App = {
             if (labelId) { const l = document.getElementById(labelId); if (l) { const th = elapsed / 3600000; l.textContent = th >= 16 ? '🔥 16h+ alcanzadas!' : th >= 12 ? '💪 Pasaste las 12h' : 'En ayuno...'; } }
         };
         update(); this.fastingInterval = setInterval(update, 1000);
+    },
+
+    // ========== DATE NAVIGATION ==========
+    _getViewDate() { return this._viewDate || DB._today(); },
+
+    _dateNavBar(screen) {
+        const d = this._getViewDate(), today = DB._today();
+        const isToday = d === today;
+        const yest = new Date(); yest.setDate(yest.getDate() - 1);
+        const yesterdayStr = yest.toISOString().split('T')[0];
+        const label = isToday ? 'Hoy' : d === yesterdayStr ? 'Ayer' : new Date(d + 'T12:00:00').toLocaleDateString('es', { weekday: 'short', day: 'numeric', month: 'short' });
+        return `<div class="date-nav-bar">
+            <button class="date-nav-btn" onclick="App.navDate(-1,'${screen}')">&#8249;</button>
+            <span class="date-nav-label${isToday ? '' : ' past'}">${label}</span>
+            <button class="date-nav-btn" onclick="App.navDate(1,'${screen}')"${isToday ? ' disabled' : ''}>&#8250;</button>
+        </div>`;
+    },
+
+    navDate(delta, screen) {
+        const cur = new Date(this._getViewDate() + 'T12:00:00');
+        cur.setDate(cur.getDate() + delta);
+        const today = new Date(DB._today() + 'T12:00:00');
+        const minDate = new Date(DB._today() + 'T12:00:00'); minDate.setDate(minDate.getDate() - 7);
+        if (cur > today || cur < minDate) return;
+        this._viewDate = cur.toISOString().split('T')[0];
+        this.renderScreen(screen);
     },
 
     // ========== UTILITIES ==========
