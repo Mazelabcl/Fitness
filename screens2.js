@@ -351,11 +351,24 @@ App.render_chat = function () {
                 </div></div>` :
             App._chatHistory.map(m => `<div class="chat-msg chat-${m.role}"><div class="chat-bubble ${m.role}">${m.role === 'user' ? m.content : App._formatChatResponse(m.content)}</div></div>`).join('')}
         </div>
-        <div class="quick-input-row" style="position:sticky;bottom:0;background:var(--bg-primary);padding:8px 0"><input class="form-input" id="chat-input" placeholder="Pregúntame algo..." onkeydown="if(event.key==='Enter')App.sendChat()"><button class="btn btn-primary btn-sm" onclick="App.sendChat()">📤</button></div>`;
+        <div class="quick-input-row" style="position:sticky;bottom:0;background:var(--bg-primary);padding:8px 0"><input class="form-input" id="chat-input" placeholder="Pregúntame algo..." onkeydown="if(event.key==='Enter')App.sendChat()"><button class="btn btn-secondary btn-sm" id="chat-mic-btn" onclick="App.voiceChat()" title="Dictar">🎤</button><button class="btn btn-primary btn-sm" onclick="App.sendChat()">📤</button></div>`;
 };
 App.init_chat = function () {
     const msgs = document.getElementById('chat-messages');
     if (msgs) msgs.scrollTop = msgs.scrollHeight;
+};
+
+App.voiceChat = async function () {
+    const btn = document.getElementById('chat-mic-btn');
+    if (btn) { btn.textContent = '🔴'; btn.classList.add('recording'); }
+    try {
+        await AI.startVoiceInput('chat-input');
+        if (btn) { btn.textContent = '🎤'; btn.classList.remove('recording'); }
+        App.sendChat();
+    } catch (e) {
+        if (btn) { btn.textContent = '🎤'; btn.classList.remove('recording'); }
+        App.showToast('❌ ' + e.message, 'error');
+    }
 };
 
 App.chatSuggestion = function (text) {
@@ -385,15 +398,238 @@ App._formatChatResponse = function (text) {
     return text.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br>');
 };
 
+// ========== HABITS SCREEN ==========
+App.render_habits = function () {
+    const date = App._getViewDate();
+    const habits = DB.getCustomHabits();
+    const activeHabits = habits.filter(h => h.active);
+
+    if (activeHabits.length === 0) {
+        const presets = DB.HABITS_PRESETS.filter(p => p.id !== 'custom');
+        return `<div class="section-header"><h2 class="section-title">📊 Hábitos</h2>
+            <button class="btn btn-primary btn-sm" onclick="App.showAddHabitModal()">+ Añadir</button></div>
+            <div style="text-align:center;padding:32px 16px;color:var(--text-muted)">
+                <div style="font-size:2.5rem;margin-bottom:8px">📊</div>
+                <div style="font-weight:600;color:var(--text-secondary);margin-bottom:4px">Sin hábitos configurados</div>
+                <div style="font-size:0.8rem;margin-bottom:20px">Añade los objetivos que quieres mejorar</div>
+                <div style="font-size:0.75rem;color:var(--text-muted);margin-bottom:10px">Empieza rápido:</div>
+                <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">
+                    ${presets.map(p => `<button class="btn btn-secondary" style="padding:8px 12px;flex-direction:column;gap:3px;height:auto" onclick="App._quickAddPreset('${p.id}')">
+                        <span style="font-size:1.5rem">${p.icon}</span>
+                        <span style="font-size:0.65rem">${p.name}</span>
+                    </button>`).join('')}
+                </div>
+            </div>`;
+    }
+
+    return `<div class="section-header"><h2 class="section-title">📊 Hábitos</h2>
+        <button class="btn btn-primary btn-sm" onclick="App.showAddHabitModal()">+ Añadir</button></div>
+        ${App._dateNavBar('habits')}
+        ${activeHabits.map(h => {
+            const today = DB.getHabitTotalForDate(h.id, date);
+            const isGood = h.direction === 'lower' ? today <= h.target : today >= h.target;
+            const pct = h.direction === 'lower'
+                ? (h.target > 0 ? Math.min(100, Math.round((today / h.target) * 100)) : today === 0 ? 0 : 100)
+                : Math.min(100, Math.round((today / Math.max(h.target, 1)) * 100));
+            const mainColor = isGood ? 'var(--accent-green)' : (today === 0 && h.direction === 'higher' ? 'var(--text-muted)' : 'var(--accent-red)');
+            const barColor = isGood ? 'var(--accent-green)' : 'var(--accent-red)';
+            const trend = DB.getHabitTrend(h.id, 7);
+            const maxT = Math.max(...trend.map(t => t.total), h.target, 1);
+            const logs = DB.getHabitLogsForDate(date)[h.id] || [];
+            return `<div class="card" style="padding:14px">
+                <div style="display:flex;justify-content:space-between;align-items:start;margin-bottom:8px">
+                    <div style="display:flex;align-items:center;gap:8px">
+                        <span style="font-size:1.6rem">${h.icon}</span>
+                        <div>
+                            <div style="font-weight:700;font-size:0.9rem">${h.name}</div>
+                            <div style="font-size:0.65rem;color:var(--text-muted)">${h.direction === 'lower' ? '↓ menor es mejor' : '↑ mayor es mejor'} · meta ${h.target} ${h.unit}</div>
+                        </div>
+                    </div>
+                    <div style="display:flex;gap:4px;align-items:center">
+                        <button class="btn btn-sm" style="padding:2px 6px;font-size:0.65rem;background:none;color:var(--text-muted)" onclick="App._editHabitModal('${h.id}')">✏️</button>
+                        <div style="text-align:right">
+                            <div style="font-size:1.8rem;font-weight:900;color:${mainColor};line-height:1">${today}</div>
+                            <div style="font-size:0.6rem;color:var(--text-muted)">${h.unit}</div>
+                        </div>
+                    </div>
+                </div>
+                <div style="background:var(--bg-glass);border-radius:6px;height:5px;overflow:hidden;margin-bottom:10px">
+                    <div style="height:100%;width:${pct}%;background:${barColor};border-radius:6px;transition:width 0.4s"></div>
+                </div>
+                <div style="display:flex;gap:2px;align-items:end;height:24px;margin-bottom:12px">
+                    ${trend.map(t => {
+                        const th = Math.max(3, Math.round((t.total / maxT) * 24));
+                        const tGood = h.direction === 'lower' ? t.total <= h.target : t.total >= h.target;
+                        const isToday = t.date === DB._today();
+                        return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:1px">
+                            <div style="width:100%;height:${th}px;background:${t.total > 0 ? (tGood ? 'var(--accent-green)' : 'var(--accent-red)') : 'rgba(255,255,255,0.07)'};border-radius:2px;${isToday ? 'border:1px solid rgba(255,255,255,0.3)' : ''}"></div>
+                            <div style="font-size:0.45rem;color:var(--text-muted)">${t.day.slice(0,1)}</div>
+                        </div>`;
+                    }).join('')}
+                </div>
+                <div style="display:flex;gap:6px;align-items:center">
+                    <button class="btn btn-secondary" style="width:36px;height:36px;padding:0;font-size:1.1rem;flex-shrink:0" onclick="App._habitDelta('${h.id}',-1,'${date}')">−</button>
+                    <input type="number" step="any" class="form-input" id="habit-input-${h.id}" placeholder="valor" style="text-align:center;height:36px;padding:4px 8px">
+                    <button class="btn btn-secondary" style="width:36px;height:36px;padding:0;font-size:0.85rem;flex-shrink:0" onclick="App._habitVoice('${h.id}')" title="Voz">🎤</button>
+                    <button class="btn btn-primary" style="height:36px;padding:0 12px;font-size:0.85rem;flex-shrink:0" onclick="App._habitAdd('${h.id}','${date}')">+</button>
+                    <button class="btn btn-secondary" style="width:36px;height:36px;padding:0;font-size:1.1rem;flex-shrink:0" onclick="App._habitDelta('${h.id}',1,'${date}')">+1</button>
+                </div>
+                ${logs.length > 0 ? `<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border-glass)">
+                    <div style="font-size:0.65rem;color:var(--text-muted);margin-bottom:4px">Entradas:</div>
+                    <div style="display:flex;flex-wrap:wrap;gap:4px">
+                        ${logs.map(e => `<span style="font-size:0.7rem;padding:2px 6px;background:var(--bg-glass);border-radius:10px;display:flex;align-items:center;gap:4px">${e.value} ${h.unit}<button style="background:none;border:none;color:var(--text-muted);cursor:pointer;padding:0;font-size:0.6rem;line-height:1" onclick="App._removeHabitEntry2('${h.id}','${e.id}','${date}')">✕</button></span>`).join('')}
+                    </div>
+                </div>` : ''}
+            </div>`;
+        }).join('')}
+        ${habits.filter(h => !h.active).length > 0 ? `<div style="text-align:center;margin-top:8px"><button class="btn btn-sm" style="font-size:0.7rem;color:var(--text-muted);background:none" onclick="App._showInactiveHabits()">Ver hábitos desactivados (${habits.filter(h=>!h.active).length})</button></div>` : ''}`;
+};
+
+App.init_habits = function () { };
+
+App._quickAddPreset = function (presetId) {
+    const p = DB.HABITS_PRESETS.find(p => p.id === presetId); if (!p) return;
+    DB.addCustomHabit({ name: p.name, icon: p.icon, unit: p.unit, target: p.defaultTarget, direction: p.direction, active: true });
+    App.showToast(`${p.icon} ${p.name} añadido!`, 'success');
+    App.renderScreen('habits');
+};
+
+App._habitDelta = function (habitId, delta, date) {
+    DB.logHabitEntry(habitId, delta, date);
+    App.renderScreen('habits');
+    const h = DB.getCustomHabits().find(h => h.id === habitId);
+    App.showToast(`${h?.icon} ${DB.getHabitTotalForDate(habitId, date)} ${h?.unit}`, 'info');
+};
+
+App._habitAdd = function (habitId, date) {
+    const val = parseFloat(document.getElementById('habit-input-' + habitId)?.value);
+    if (!val && val !== 0) { App.showToast('Ingresa un valor', 'error'); return; }
+    DB.logHabitEntry(habitId, val, date);
+    App.renderScreen('habits');
+    const h = DB.getCustomHabits().find(h => h.id === habitId);
+    App.showToast(`${h?.icon} ${DB.getHabitTotalForDate(habitId, date)} ${h?.unit}`, 'success');
+};
+
+App._habitVoice = async function (habitId) {
+    const btn = document.querySelector(`[onclick="App._habitVoice('${habitId}')"]`);
+    if (btn) { btn.textContent = '🔴'; }
+    try {
+        await AI.startVoiceInput('habit-input-' + habitId);
+        if (btn) { btn.textContent = '🎤'; }
+    } catch (e) {
+        if (btn) { btn.textContent = '🎤'; }
+        App.showToast('❌ ' + e.message, 'error');
+    }
+};
+
+App._removeHabitEntry2 = function (habitId, entryId, date) {
+    DB.removeHabitEntry(habitId, entryId, date);
+    App.renderScreen('habits');
+};
+
+App._editHabitModal = function (habitId) {
+    const h = DB.getCustomHabits().find(h => h.id === habitId); if (!h) return;
+    App.openModal(`<div class="modal-handle"></div><h2 class="modal-title">✏️ Editar ${h.name}</h2>
+        <div class="grid-2">
+            <div class="form-group"><label class="form-label">Ícono</label><input class="form-input" id="eh-icon" value="${h.icon}" style="font-size:1.2rem;text-align:center"></div>
+            <div class="form-group"><label class="form-label">Nombre</label><input class="form-input" id="eh-name" value="${h.name}"></div>
+        </div>
+        <div class="grid-2">
+            <div class="form-group"><label class="form-label">Unidad</label><input class="form-input" id="eh-unit" value="${h.unit}"></div>
+            <div class="form-group"><label class="form-label">Meta</label><input type="number" class="form-input" id="eh-target" value="${h.target}"></div>
+        </div>
+        <div class="form-group"><label class="form-label">Dirección</label>
+            <select class="form-input" id="eh-dir">
+                <option value="lower" ${h.direction === 'lower' ? 'selected' : ''}>↓ Menor es mejor</option>
+                <option value="higher" ${h.direction === 'higher' ? 'selected' : ''}>↑ Mayor es mejor</option>
+            </select>
+        </div>
+        <div style="display:flex;gap:8px">
+            <button class="btn btn-primary" style="flex:1" onclick="App._saveEditHabit('${habitId}')">Guardar</button>
+            <button class="btn btn-secondary" style="flex:1" onclick="App._toggleHabitActive('${habitId}',${h.active})">${h.active ? '⏸ Pausar' : '▶ Activar'}</button>
+        </div>
+        <button class="btn btn-danger btn-block btn-sm" style="margin-top:8px" onclick="App._deleteHabit('${habitId}')">🗑️ Eliminar hábito</button>`);
+};
+
+App._saveEditHabit = function (habitId) {
+    DB.updateCustomHabit(habitId, {
+        icon: document.getElementById('eh-icon')?.value?.trim() || '⭐',
+        name: document.getElementById('eh-name')?.value?.trim() || 'Hábito',
+        unit: document.getElementById('eh-unit')?.value?.trim() || 'veces',
+        target: parseFloat(document.getElementById('eh-target')?.value) || 0,
+        direction: document.getElementById('eh-dir')?.value || 'lower',
+    });
+    App.closeModal(); App.renderScreen('habits');
+};
+
+App._toggleHabitActive = function (habitId, wasActive) {
+    DB.updateCustomHabit(habitId, { active: !wasActive });
+    App.closeModal(); App.renderScreen('habits');
+    App.showToast(!wasActive ? '▶ Hábito activado' : '⏸ Hábito pausado', 'info');
+};
+
+App._deleteHabit = function (habitId) {
+    const h = DB.getCustomHabits().find(h => h.id === habitId);
+    if (!confirm(`¿Eliminar "${h?.name}"? Se perderán todos los registros.`)) return;
+    DB.removeCustomHabit(habitId);
+    App.closeModal(); App.renderScreen('habits');
+    App.showToast('🗑️ Hábito eliminado', 'info');
+};
+
+App._showInactiveHabits = function () {
+    const inactive = DB.getCustomHabits().filter(h => !h.active);
+    App.openModal(`<div class="modal-handle"></div><h2 class="modal-title">Hábitos pausados</h2>
+        ${inactive.map(h => `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--border-glass)">
+            <span>${h.icon} ${h.name}</span>
+            <button class="btn btn-secondary btn-sm" onclick="DB.updateCustomHabit('${h.id}',{active:true});App.closeModal();App.renderScreen('habits');App.showToast('▶ Activado','success')">Activar</button>
+        </div>`).join('')}`);
+};
+
 // ========== SETTINGS ==========
 App.render_settings = function () {
     const s = DB.getSettings();
     const isCloud = typeof Cloud !== 'undefined' && Cloud.user;
+    const habits = DB.getCustomHabits();
+    const suppDefs = DB.getSupplementDefs();
+
     return `<div class="section-header"><h2 class="section-title">⚙️ Configuración</h2></div>
         <div class="card">
             <div class="form-group"><label class="form-label">OpenAI API Key</label><input type="password" class="form-input" id="s-api" value="${s.apiKey}" placeholder="sk-..."></div>
             <div class="grid-2"><div class="form-group"><label class="form-label">Meta Calorías/día</label><input type="number" class="form-input" id="s-cal" value="${s.dailyCalorieGoal}"></div><div class="form-group"><label class="form-label">Meta Proteína (g)</label><input type="number" class="form-input" id="s-prot" value="${s.dailyProteinGoal}"></div></div>
             <button class="btn btn-primary btn-block" onclick="App.saveSettingsForm()">Guardar</button></div>
+
+        <div class="card" style="margin-top:16px">
+            <div class="card-header"><span class="card-title">📊 Mis Hábitos</span><button class="btn btn-primary btn-sm" style="padding:2px 10px;font-size:0.7rem" onclick="App.renderScreen('habits')">Gestionar →</button></div>
+            ${habits.length === 0
+                ? `<div style="font-size:0.8rem;color:var(--text-muted);margin-top:6px">Sin hábitos configurados</div>`
+                : habits.map(h => `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border-glass)">
+                    <span style="font-size:0.85rem">${h.icon} ${h.name} <span style="color:var(--text-muted);font-size:0.7rem">(${h.unit}, meta ${h.target})</span></span>
+                    <div style="display:flex;gap:4px;align-items:center">
+                        <span style="font-size:0.65rem;padding:2px 6px;border-radius:8px;background:${h.active ? 'rgba(0,210,160,0.15)' : 'var(--bg-glass)'};color:${h.active ? 'var(--accent-green)' : 'var(--text-muted)'}">${h.active ? 'activo' : 'pausado'}</span>
+                        <button class="btn btn-sm" style="padding:2px 4px;font-size:0.65rem;color:var(--accent-red);background:none" onclick="DB.removeCustomHabit('${h.id}');App.renderScreen('settings')">✕</button>
+                    </div>
+                  </div>`).join('')}
+        </div>
+
+        <div class="card" style="margin-top:16px">
+            <div class="card-header">
+                <span class="card-title">💊 Suplementos</span>
+                <button class="btn btn-primary btn-sm" style="padding:2px 10px;font-size:0.7rem" onclick="App.showAddSupplementModal()">+ Añadir</button>
+            </div>
+            ${['morning', 'meal', 'night'].map(block => {
+                const blockLabels = { morning: '🌅 Mañana', meal: '🍳 Comida', night: '🌙 Noche' };
+                const blockSupps = suppDefs.filter(s => s.block === block);
+                if (blockSupps.length === 0) return '';
+                return `<div style="margin-top:8px"><div style="font-size:0.7rem;color:var(--text-muted);margin-bottom:4px">${blockLabels[block]}</div>
+                    ${blockSupps.map(s => `<div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0">
+                        <span style="font-size:0.82rem">${s.icon} ${s.name}</span>
+                        <button class="btn btn-sm" style="padding:2px 4px;font-size:0.65rem;color:var(--accent-red);background:none" onclick="App._deleteSupp('${s.id}')">✕</button>
+                    </div>`).join('')}
+                </div>`;
+            }).join('')}
+            ${suppDefs.length !== DB.SUPPLEMENT_DEFS.length ? `<button class="btn btn-secondary btn-block btn-sm" style="margin-top:10px;font-size:0.7rem" onclick="App._resetSupps()">↩ Restaurar predeterminados</button>` : ''}
+        </div>
+
         ${isCloud ? `<div class="card" style="margin-top:16px">
             <div class="card-header"><span class="card-title">👤 Mi Cuenta</span><span style="font-size:0.7rem;color:var(--accent-green)">● Conectado</span></div>
             <div style="font-size:0.8rem;color:var(--text-secondary);margin:8px 0">📧 ${Cloud.user.email}</div>
@@ -409,6 +645,55 @@ App.render_settings = function () {
         <button class="btn btn-danger btn-block btn-sm" style="margin-top:16px" onclick="if(confirm('⚠️ Borrar TODOS los datos?')){DB.clearAll();location.reload()}">🗑️ Borrar datos</button>`;
 };
 App.init_settings = function () { };
+
+App._deleteSupp = function (suppId) {
+    if (!confirm('¿Eliminar este suplemento?')) return;
+    DB.removeSupplementDef(suppId);
+    App.renderScreen('settings');
+    App.showToast('🗑️ Suplemento eliminado', 'info');
+};
+
+App._resetSupps = function () {
+    if (!confirm('¿Restaurar suplementos predeterminados? Se perderán los cambios.')) return;
+    DB.resetSupplementDefs();
+    App.renderScreen('settings');
+    App.showToast('↩ Suplementos restaurados', 'success');
+};
+
+App.showAddSupplementModal = function () {
+    App.openModal(`<div class="modal-handle"></div><h2 class="modal-title">💊 Agregar suplemento</h2>
+        <div class="grid-2">
+            <div class="form-group"><label class="form-label">Ícono</label><input class="form-input" id="ns-icon" value="💊" style="font-size:1.2rem;text-align:center"></div>
+            <div class="form-group"><label class="form-label">Nombre</label><input class="form-input" id="ns-name" placeholder="Ej: Vitamina D"></div>
+        </div>
+        <div class="form-group"><label class="form-label">Bloque</label>
+            <select class="form-input" id="ns-block">
+                <option value="morning">🌅 Al despertar (ayunas)</option>
+                <option value="meal">🍳 Con comida</option>
+                <option value="night">🌙 Noche</option>
+            </select>
+        </div>
+        <div class="toggle-container" style="margin-bottom:16px">
+            <input type="checkbox" id="ns-fasting" class="toggle-input">
+            <label for="ns-fasting" class="toggle-label">✅ Se puede tomar en ayunas</label>
+        </div>
+        <button class="btn btn-primary btn-block" onclick="App._saveNewSupp()">Guardar</button>`);
+};
+
+App._saveNewSupp = function () {
+    const name = document.getElementById('ns-name')?.value?.trim();
+    if (!name) { App.showToast('Ingresa un nombre', 'error'); return; }
+    DB.addSupplementDef({
+        name,
+        icon: document.getElementById('ns-icon')?.value?.trim() || '💊',
+        block: document.getElementById('ns-block')?.value || 'meal',
+        fastingOk: document.getElementById('ns-fasting')?.checked || false,
+        tip: '',
+    });
+    App.closeModal();
+    App.showToast('💊 Suplemento agregado!', 'success');
+    App.renderScreen('settings');
+};
 
 App.cloudSync = async function () {
     const el = document.getElementById('settings-sync-status');

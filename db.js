@@ -15,6 +15,7 @@ const DB = {
         ACHIEVEMENTS: 'ft_achievements',
         RECIPES: 'ft_recipes',
         EXERCISES: 'ft_exercises',
+        HABITS: 'ft_habits',
     },
 
     DEFAULT_SETTINGS: {
@@ -70,6 +71,18 @@ const DB = {
         },
     ],
 
+    HABITS_PRESETS: [
+        { id: 'smoking',    name: 'Cigarrillos',  icon: '🚬', unit: 'pitadas',   direction: 'lower',  defaultTarget: 10,   accentColor: 'orange' },
+        { id: 'water',      name: 'Agua',          icon: '💧', unit: 'vasos',     direction: 'higher', defaultTarget: 8,    accentColor: 'blue'   },
+        { id: 'alcohol',    name: 'Alcohol',       icon: '🍺', unit: 'unidades',  direction: 'lower',  defaultTarget: 0,    accentColor: 'yellow' },
+        { id: 'steps',      name: 'Pasos',         icon: '👟', unit: 'pasos',     direction: 'higher', defaultTarget: 8000, accentColor: 'green'  },
+        { id: 'meditation', name: 'Meditación',    icon: '🧘', unit: 'minutos',   direction: 'higher', defaultTarget: 10,   accentColor: 'purple' },
+        { id: 'sleep',      name: 'Sueño',         icon: '😴', unit: 'horas',     direction: 'higher', defaultTarget: 8,    accentColor: 'indigo' },
+        { id: 'mood',       name: 'Ánimo',         icon: '😊', unit: '/10',       direction: 'higher', defaultTarget: 7,    accentColor: 'pink'   },
+        { id: 'screen',     name: 'Pantallas',     icon: '📱', unit: 'horas',     direction: 'lower',  defaultTarget: 2,    accentColor: 'red'    },
+        { id: 'custom',     name: 'Personalizado', icon: '⭐', unit: 'veces',     direction: 'lower',  defaultTarget: 0,    accentColor: 'purple' },
+    ],
+
     _today() { return new Date().toISOString().split('T')[0]; },
     _get(key) { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } },
     _set(key, value) {
@@ -121,16 +134,30 @@ const DB = {
         return !!all[date][suppId];
     },
 
+    // --- Configurable Supplements ---
+    getSupplementDefs() { return this.getSettings().supplementDefs || this.SUPPLEMENT_DEFS; },
+    saveSupplementDefs(defs) { this.saveSettings({ supplementDefs: defs }); },
+    addSupplementDef(supp) {
+        const defs = [...this.getSupplementDefs()];
+        supp.id = 'supp_' + Date.now();
+        defs.push(supp);
+        this.saveSupplementDefs(defs);
+        return supp;
+    },
+    removeSupplementDef(suppId) { this.saveSupplementDefs(this.getSupplementDefs().filter(s => s.id !== suppId)); },
+    resetSupplementDefs() { this.saveSettings({ supplementDefs: null }); },
+
     getSupplementCompletionForDate(date = this._today()) {
         const taken = this.getSupplementsForDate(date);
-        const total = this.SUPPLEMENT_DEFS.length;
-        const done = Object.keys(taken).length;
+        const defs = this.getSupplementDefs();
+        const total = defs.length;
+        const done = defs.filter(s => taken[s.id]).length;
         return { done, total, percentage: total > 0 ? Math.round((done / total) * 100) : 0 };
     },
 
     getBlockCompletion(blockName, date = this._today()) {
         const taken = this.getSupplementsForDate(date);
-        const blockSupps = this.SUPPLEMENT_DEFS.filter(s => s.block === blockName);
+        const blockSupps = this.getSupplementDefs().filter(s => s.block === blockName);
         const done = blockSupps.filter(s => taken[s.id]).length;
         return { done, total: blockSupps.length, complete: done === blockSupps.length && blockSupps.length > 0 };
     },
@@ -454,5 +481,61 @@ const DB = {
         if (idx >= 0) all[idx] = { ...all[idx], ...entry }; else all.push(entry);
         all.sort((a, b) => b.date.localeCompare(a.date));
         this._set(this.KEYS.BODY_METRICS, all);
+    },
+
+    // --- Custom Habits ---
+    getCustomHabits() { return this.getSettings().customHabits || []; },
+    saveCustomHabits(habits) { this.saveSettings({ customHabits: habits }); },
+    addCustomHabit(habit) {
+        const habits = [...this.getCustomHabits()];
+        habit.id = 'h_' + Date.now();
+        habits.push(habit);
+        this.saveCustomHabits(habits);
+        return habit;
+    },
+    removeCustomHabit(habitId) { this.saveCustomHabits(this.getCustomHabits().filter(h => h.id !== habitId)); },
+    updateCustomHabit(habitId, updates) {
+        this.saveCustomHabits(this.getCustomHabits().map(h => h.id === habitId ? { ...h, ...updates } : h));
+    },
+
+    logHabitEntry(habitId, value, date = this._today()) {
+        const all = this._get(this.KEYS.HABITS) || {};
+        if (!all[date]) all[date] = {};
+        if (!all[date][habitId]) all[date][habitId] = [];
+        const entry = { id: Date.now().toString(), value: parseFloat(value) || 0, timestamp: new Date().toISOString() };
+        all[date][habitId].push(entry);
+        this._set(this.KEYS.HABITS, all);
+        return entry;
+    },
+    removeHabitEntry(habitId, entryId, date = this._today()) {
+        const all = this._get(this.KEYS.HABITS) || {};
+        if (all[date]?.[habitId]) {
+            all[date][habitId] = all[date][habitId].filter(e => e.id !== entryId);
+            this._set(this.KEYS.HABITS, all);
+        }
+    },
+    setHabitDayValue(habitId, value, date = this._today()) {
+        // Replace entire day with one entry (for sleep, mood, steps etc.)
+        const all = this._get(this.KEYS.HABITS) || {};
+        if (!all[date]) all[date] = {};
+        all[date][habitId] = [{ id: Date.now().toString(), value: parseFloat(value) || 0, timestamp: new Date().toISOString() }];
+        this._set(this.KEYS.HABITS, all);
+    },
+    getHabitLogsForDate(date = this._today()) { return this._get(this.KEYS.HABITS)?.[date] || {}; },
+    getHabitTotalForDate(habitId, date = this._today()) {
+        const logs = this.getHabitLogsForDate(date);
+        return Math.round(((logs[habitId] || []).reduce((s, e) => s + (e.value || 0), 0)) * 10) / 10;
+    },
+    getHabitTrend(habitId, days = 7) {
+        const trend = [];
+        for (let i = days - 1; i >= 0; i--) {
+            const d = new Date(); d.setDate(d.getDate() - i);
+            const dateStr = d.toISOString().split('T')[0];
+            trend.push({ date: dateStr, day: d.toLocaleDateString('es', { weekday: 'short' }), total: this.getHabitTotalForDate(habitId, dateStr) });
+        }
+        return trend;
+    },
+    getActiveHabitsWithToday(date = this._today()) {
+        return this.getCustomHabits().filter(h => h.active).map(h => ({ ...h, today: this.getHabitTotalForDate(h.id, date) }));
     },
 };

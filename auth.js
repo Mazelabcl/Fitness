@@ -84,15 +84,24 @@ const AuthUI = {
                 // Auto-confirmed
                 this.showApp();
             } else {
+                // Email confirmation required — try logging in directly in case confirmation is disabled
+                try {
+                    await Cloud.login(email, password);
+                    this.showApp();
+                    return;
+                } catch (_) { /* confirmation truly required, show message */ }
                 this.hideLoading();
                 document.getElementById('auth-form').innerHTML = `
                     <div style="text-align:center;padding:20px">
                         <div style="font-size:3rem;margin-bottom:12px">📧</div>
                         <div style="font-weight:700;font-size:1.1rem;margin-bottom:8px">¡Cuenta creada!</div>
-                        <div style="color:var(--text-secondary);font-size:0.85rem;margin-bottom:20px">
+                        <div style="color:var(--text-secondary);font-size:0.85rem;margin-bottom:8px">
                             Revisa tu email <strong>${email}</strong> y haz clic en el enlace de confirmación.
                         </div>
-                        <button class="btn btn-primary btn-block" onclick="location.reload()">Ya confirmé mi email</button>
+                        <div style="font-size:0.75rem;color:var(--text-muted);margin-bottom:20px;padding:8px;background:rgba(255,255,255,0.05);border-radius:8px">
+                            💡 Si el link no funciona, ve a tu proyecto en Supabase → Authentication → Settings → Email y desactiva "Confirm email"
+                        </div>
+                        <button class="btn btn-primary btn-block" onclick="location.reload()">Ya confirmé / Iniciar sesión</button>
                     </div>
                 `;
             }

@@ -193,7 +193,6 @@ Sé científico pero accesible. Usa emojis. Personaliza TODO basándote en los d
 
     async chat(message, apiKey) {
         if (!apiKey) throw new Error('API key no configurada. Ve a ⚙️ Configuración.');
-        // Gather all user data for context
         const context = AI._buildUserContext();
         const response = await fetch('https://api.openai.com/v1/chat/completions', {
             method: 'POST',
@@ -202,18 +201,18 @@ Sé científico pero accesible. Usa emojis. Personaliza TODO basándote en los d
                 model: 'gpt-4o-mini',
                 messages: [
                     {
-                        role: 'system', content: `Eres un coach de salud y fitness personalizado. Tienes acceso a TODOS los datos del usuario. Responde en español naturalmente, con emojis. Sé directo, útil y motivador. Da consejos basados en los datos reales.
+                        role: 'system', content: `Eres un coach de salud, fitness y bienestar PERSONALIZADO. Conoces en detalle TODOS los datos del usuario. Eres PROACTIVO: si ves patrones preocupantes o positivos en los datos, los mencionas aunque el usuario no pregunte. Hablas siempre en términos de los OBJETIVOS ESPECÍFICOS del usuario — sus hábitos personales (tabaco, agua, etc.), no consejos genéricos.
 
-DATOS DEL USUARIO:
+DATOS COMPLETOS DEL USUARIO:
 ${context}
 
-Reglas:
-- Basa tus respuestas en los datos reales del usuario
-- Si detectas patrones (buenos o malos), menciónalos
-- Da consejos específicos y accionables
-- Sé honesto pero empático
-- Usa los datos para personalizar cada respuesta
-- Si no tienes datos suficientes para responder algo, dilo`
+Reglas de coaching:
+- Basa CADA respuesta en los datos reales — cita números específicos
+- Si detectas un patrón (bueno o malo), nómbralo directamente
+- Conecta todo con los objetivos del usuario (sus hábitos configurados, su meta de peso, etc.)
+- Formato: TLDR primero, luego detalle si hace falta
+- Sé honesto, empático, directo — sin fluff motivacional genérico
+- Usa emojis con moderación para claridad, no decoración`
                     },
                     { role: 'user', content: message }
                 ],
@@ -251,7 +250,86 @@ Reglas:
         if (glucose.length > 0) ctx += `Glucosa reciente: ${glucose.map(g => g.value + 'mg/dL(' + g.context + ',' + g.date + ')').join(', ')}\n`;
         if (fasting.active) ctx += `Ayuno activo desde: ${fasting.startTime} (${DB.getFastingElapsedHours().toFixed(1)}h)\n`;
         if (fasting.history.length > 0) ctx += `Últimos ayunos: ${fasting.history.slice(0, 5).map(h => h.durationHours + 'h(' + h.date + ')').join(', ')}\n`;
+
+        // Custom habits context
+        const habits = DB.getCustomHabits().filter(h => h.active);
+        if (habits.length > 0) {
+            ctx += `\nHÁBITOS PERSONALES CONFIGURADOS:\n`;
+            habits.forEach(h => {
+                const today = DB.getHabitTotalForDate(h.id);
+                const trend = DB.getHabitTrend(h.id, 7);
+                const avg = trend.length > 0 ? Math.round((trend.reduce((s, t) => s + t.total, 0) / trend.length) * 10) / 10 : 0;
+                ctx += `- ${h.name} (${h.unit}, meta: ${h.target} ${h.direction === 'lower' ? '↓' : '↑'}): hoy ${today}, promedio 7d: ${avg}\n`;
+                ctx += `  Historial 7d: ${trend.map(t => t.day + ':' + t.total).join(', ')}\n`;
+            });
+        }
         return ctx;
+    },
+
+    async generateYesterdayReview(apiKey) {
+        if (!apiKey) throw new Error('API key no configurada. Ve a ⚙️ Configuración.');
+        const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
+        const yd = yesterday.toISOString().split('T')[0];
+
+        const nutr = DB.getDailyNutritionSummary(yd);
+        const ex = DB.getDailyExerciseSummary(yd);
+        const sc = DB.getSupplementCompletionForDate(yd);
+        const fasting = DB.getFasting();
+        const fastYd = fasting.history.find(f => f.date === yd);
+        const body = DB.getLatestBodyMetric();
+        const st = DB.getSettings();
+
+        // 7-day averages for comparison (excluding yesterday)
+        const trend7 = [];
+        for (let i = 7; i >= 2; i--) {
+            const d = new Date(); d.setDate(d.getDate() - i);
+            const ds = d.toISOString().split('T')[0];
+            trend7.push({ nutr: DB.getDailyNutritionSummary(ds), ex: DB.getDailyExerciseSummary(ds) });
+        }
+        const avgCals = trend7.length > 0 ? Math.round(trend7.reduce((s, d) => s + d.nutr.calories, 0) / trend7.length) : 0;
+        const trainDays = trend7.filter(d => d.ex.count > 0).length;
+
+        // Habits context
+        const habits = DB.getCustomHabits().filter(h => h.active);
+        const habitsLines = habits.map(h => {
+            const ydVal = DB.getHabitTotalForDate(h.id, yd);
+            const avg7 = DB.getHabitTrend(h.id, 7).reduce((s, t) => s + t.total, 0) / 7;
+            return `${h.name}: ${ydVal} ${h.unit} (meta ${h.target}, promedio 7d: ${Math.round(avg7 * 10) / 10})`;
+        });
+
+        const ctx = `RESUMEN DE AYER (${yd}):
+Calorías: ${nutr.calories} kcal (promedio 7d: ${avgCals})
+Proteína: ${nutr.protein}g / meta ${st.dailyProteinGoal}g
+Comidas: ${nutr.mealCount}
+Ejercicio: ${ex.count > 0 ? `${ex.count} sesión(es), ${ex.calories} kcal, ${ex.duration} min` : 'ninguno'}
+Días entrenados últimos 7: ${trainDays}/7
+Suplementos: ${sc.done}/${sc.total}
+Ayuno: ${fastYd ? fastYd.durationHours + 'h' : 'ninguno'}
+Peso actual: ${body ? body.weight + 'kg (meta: ' + st.goalWeight + 'kg)' : 'no registrado'}
+${habitsLines.length > 0 ? 'HÁBITOS:\n' + habitsLines.join('\n') : ''}`;
+
+        const response = await fetch('https://api.openai.com/v1/chat/completions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+            body: JSON.stringify({
+                model: 'gpt-4o-mini',
+                messages: [
+                    {
+                        role: 'system',
+                        content: `Eres un coach fitness que da un resumen diario BREVE de ayer. Responde SOLO con JSON válido:
+{"headline":"frase de 1 línea que resume el día con emoji (ej: '🟢 Día sólido — déficit logrado, sin entrenar')","bullets":["punto concreto con número real","punto 2","punto 3 máximo"],"highlight":"1 cosa positiva específica","focus":"1 cosa concreta a mejorar hoy"}
+Máximo 3 bullets. Siempre con números reales del contexto. TLDR, sin fluff.`
+                    },
+                    { role: 'user', content: ctx }
+                ],
+                max_tokens: 350, temperature: 0.6,
+            }),
+        });
+        if (!response.ok) { const err = await response.json().catch(() => ({})); throw new Error(err.error?.message || `Error API: ${response.status}`); }
+        const data = await response.json();
+        const content = data.choices[0]?.message?.content;
+        if (!content) throw new Error('Sin respuesta');
+        return this._parseAIJson(content);
     },
 
     async analyzeRecipe(ingredients, apiKey) {
